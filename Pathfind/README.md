@@ -1,0 +1,147 @@
+# pathfind
+
+всё в одной папке: модуль навигации и боя для roblox (`PathfindingService`, utility-мозг, knit-remotes игры, визуализация на `Beam`) плюс загрузчик и готовые сборки.
+
+```
+Pathfind/
+  init.lua              фасад: new / start / stop / goto / бой
+  core/
+    Config.lua          настройки (motor, perception, nav, brain, combat, visual)
+    Util.lua            лучи, миры, мелочи
+    Motor.lua           тело: move, прыжки, спринт
+    Perception.lua      цели, видимость, hp
+    Navigator.lua       путь, вейпоинты, застревания, восстановление
+    Brain.lua           выбор поведения (utility)
+    Telemetry.lua       fps, dps, отчёт
+  visual/
+    Visual.lua          пунктирные beams, трейл, аура, фокус
+    UI.lua              панель старт/стоп
+  adapters/
+    Generic.lua         обычные игроки из players
+    JJK.lua             info-флаги, sprint, скорость игры
+  game/
+    Combo.lua           цепочки по мувсету: 3 m1 -> скилл -> m2, планы на героев
+    Remotes.lua         knit: getservice, re-события, fire с pcall
+    Moveset.lua         character.moveset: key, service, tip, готовность
+    Combat.lua          m1, скиллы, блок, дэш, чейз
+    Domain.lua          workspace.domains: внутри или снаружи, точка выхода
+    Agent.lua           блок/уклонение/скиллы/м1 по ситуации
+
+  Pathfind_Executor.lua готовая сборка одним файлом (запускается сразу)
+  Pathfind_Module.lua   та же сборка, но модуль (return Pathfind)
+  Loader.lua            ищет сборку на github и запускает
+  Check.lua             печатает, какие ссылки живые
+  Diagnose.lua          состояние бота + тест ходьбы
+  Diagnostic.lua        полный дамп: сервисы knit, re-события, moveset, info, контроллеры
+  ClickToCombat.lua     z — приказ, x — стоп
+  ClickToPath.lua       только клик по земле
+  Module.lua            пример require из replicatedstorage
+  Inline.lua            запуск без http, если текст вставлен руками
+```
+
+## заливка на github
+
+в архиве одна папка — `Pathfind`. перетащи её целиком в репозиторий (`Add file` -> `Upload files`), ветка `main`.
+
+после этого работают ссылки:
+
+```
+https://raw.githubusercontent.com/Perplexedl/Modules/main/Pathfind/Pathfind_Executor.lua
+https://raw.githubusercontent.com/Perplexedl/Modules/main/Pathfind/Loader.lua
+```
+
+проверить: зайди на `https://github.com/Perplexedl/Modules/tree/main/Pathfind` — внутри должны быть видны и `init.lua`, и `Pathfind_Executor.lua`.
+
+## запуск в executor
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/Perplexedl/Modules/main/Pathfind/Loader.lua"))()
+```
+
+или сразу сборку:
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/Perplexedl/Modules/main/Pathfind/Pathfind_Executor.lua"))()
+```
+
+после запуска бот лежит в `getgenv().Pathfind` (если executor разрешает запись).
+
+управление в сборке (`Pathfind_Executor.lua`) и в `ClickToCombat.lua`:
+
+- **z** — приказ по курсору: земля → идёт туда по навигации, игрок или npc (`workspace.Characters.Dummy` тоже) → бой
+- **x** — стоп (снимает путь, цель, блок)
+
+после приказа в консоль пишется одна строка: сколько прошёл или почему стоит.
+если стоит — запусти `Diagnose.lua`, он покажет персонажа, адаптер, скиллы, remotes и тест ходьбы.
+
+```lua
+local bot = getgenv().Pathfind
+bot:GoTo(Vector3.new(0, 5, 40))   -- идти в точку
+bot:AttackPlayer(character)       -- бить конкретного игрока (лок цели)
+bot:Halt()                        -- стоп: путь, цель, блок
+bot:ClearLock()                   -- только выйти из боя
+bot:GetMode()                     -- idle / path / engage
+bot:GetLock()                     -- кого держим
+bot:Attack()                      -- разовый m1
+bot:Block(true)                   -- блок вручную
+bot:Dash("Front")                 -- дэш
+bot:UseSkill("Lapse Blue")        -- скилл из character.moveset
+bot:GetSkills()                   -- список скиллов
+bot:InDomain()                    -- стоим ли в куполе
+bot:SetVisual(false)              -- выключить линии
+```
+
+ходьбу бот не отбирает: управление игрока не отключается, тело двигается только пока есть приказ.
+
+## в studio
+
+папка `Pathfind` копируется в `replicatedstorage` (модуль с `init.lua` внутри),
+`ClickToCombat.lua` -> `localscript` в `StarterPlayer.StarterPlayerScripts`.
+готовые сборки (`Pathfind_Executor.lua`, `Pathfind_Module.lua`) в студии не нужны.
+
+## бой
+
+работает через remotes игры (knit). если remote не найден — просто ничего не шлём.
+в бою агент сначала блокирует/уклоняется, потом кидает готовые скиллы, потом бьёт m1 (по хитбоксу
+`GetPartBoundsInRadius`) и раз в пару секунд пробует m2.
+
+события игры (по твоим логам):
+
+| действие | событие |
+| --- | --- |
+| m1 | `<Moveset>Service.RE.Activated(false, nil)` |
+| m2 | `<Moveset>Service.RE.RightActivated` (фолбэк `Activated(true, nil)`) |
+| ульта | `<Moveset>Service.RE.Ultimate` (по низкому hp цели) |
+| дэш | `MovementService.RE.Dash("Left" \| "Right" \| "Back")` |
+| дэш с атакой (пробивает блок) | `<Moveset>Service.RE.Chase(false, "Front", target)` |
+| блок | `BlockService.RE.Activated` / `Deactivated` |
+| скилл `tip target` | `Service.RE.Activated(moveset[name], target)` |
+| скилл `tip direction` | `Service.RE.Activated(moveset[name], Vector3)` |
+| скилл `tip use again` | `Service.RE.Activated(moveset[name], {false, nil, Vector3, Vector3})` |
+| скилл `tip hold` | `Service.RE.Activated(moveset[name], nil)` |
+
+цель по приказу собирается из модели сама, даже если npc не попал в обычный скан восприятия.
+если цель держит блок, агент бьёт рывком-атакой (`Chase`), потому что обычный хитбокс уходит в защиту.
+
+комбо (как в игре: 3-4 m1, потом скилл, потом m2):
+
+`game/Combo.lua` держит план на мувсет — `Yuta`, `Gojo`, `Itadori`, `Megumi`, `Hakari`, `Mahito`,
+`Todo`, `Toji`, `Choso`, `Nanami`, `Naoya`, `Higuruma`, `Kurourishi`, `MeiMei`, `Hanami`, `Uraume`,
+`Yuki`, `Charles`, `Haruta`, `Reggie`, `Ryu`, `Mechamaru`, `Geto`, `Sukuna`, `Heian`, `Locust`.
+скиллы из плана совпадают по имени из `Character.Moveset`, поэтому набор работает на любом герое.
+цепочка держится по атрибуту `CurrentM1`, потом скилл с нужным `Tip`, потом m2, потом сброс.
+
+дошёл до точки — управление возвращается игроку, приказ снимается, повторно бот туда не идёт.
+если три раза подряд не смог сдвинуться, приказ отменяется и пишется строка в консоль.
+
+навигация: лестницы включены (`AgentCanClimb`), вейпоинты `Climb` проходятся подъёмом,
+если пути нет — ищем ближайшую достижимую точку рядом с целью, а не идём вслепую.
+бег: камера сама доворачивается по ходу движения, иначе игра не выдаёт спринт.
+если мы внутри `workspace.Domains`, бот сам строит цель на выход и дэшит наружу.
+
+## пересборка
+
+```
+python3 tools/build.py       # dist/ + сборки в Pathfind/
+python3 tools/run_smoke.py   # тесты на моке roblox api
+```
