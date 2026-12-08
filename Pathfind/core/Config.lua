@@ -1,0 +1,234 @@
+--!nonstrict
+-- pathfind: настройки
+
+local Config = {}
+
+Config.VERSION = "1.4.0"
+Config.NAME = "Pathfind"
+
+Config.DEFAULTS = {
+	-- ядро
+	autoStart = true,
+	brainHz = 15, -- частота "мышления" (utility AI), Гц
+	navHz = 60, -- частота управления телом, Гц
+	controlMode = "humanoid", -- "humanoid" (Humanoid:Move) | "none"
+	disablePlayerControls = false, -- не трогаем управление игрока: ходить можно самому
+	log = true,
+
+	-- тело (Motor)
+	motor = {
+		jumpEnabled = true,
+		jumpCooldown = 0.55,
+		sprintEnabled = true,
+		-- не трогаем WalkSpeed, если в игре есть свой контроллер движения:
+		-- он всё равно перезапишет значение каждый кадр.
+		setWalkSpeed = false,
+		baseWalkSpeed = 16,
+		sprintMultiplier = 1.35,
+		sprintAttribute = "Sprint", -- атрибут, который читает родной контроллер игры
+		faceTarget = true, -- стрейф с разворотом на цель (AutoRotate = false)
+		velocityFallback = true, -- если игра держит персонажа на месте, толкаем телом
+		cameraFollow = true, -- доворачиваем камеру по ходу движения, иначе игра не даёт спринт
+		cameraFollowLambda = 7,
+		cameraAlignDot = 0.9,
+		faceLambda = 14, -- скорость доворота корпуса
+	},
+
+	-- восприятие (Perception)
+	perception = {
+		maxTrackingRange = 220, -- дальше — не считаем целью
+		losRange = 190, -- дальше — не проверяем линию видимости
+		scanInterval = 0.1, -- как часто пересканировать мир
+		forgetTime = 5, -- сколько помним цель после потери видимости
+		targetStickiness = 0.18, -- бонус текущей цели (меньше "дёрганья")
+		ignoreTeam = true,
+		ignoreFriends = true,
+		ignoreNames = {}, -- {"Guard", "Dummy"}
+		ignoreAttributes = { "HidePlayer", "NoTarget", "Spectate", "Invulnerable" },
+		threatRange = 32, -- радиус, в котором враг считается угрозой
+		-- необязательно: своя функция фильтра (model) -> true, если это враг
+		isEnemy = nil :: ((any) -> boolean)?,
+	},
+
+	-- навигация (Navigator)
+	nav = {
+		agent = {
+			AgentRadius = 2,
+			AgentHeight = 5,
+			AgentCanJump = true,
+			AgentCanClimb = true,
+			WaypointSpacing = 6,
+			Costs = {
+				Water = 25,
+				CrackedLava = 400,
+				Mud = 8,
+				DangerZone = math.huge,
+			},
+		},
+		repathInterval = 0.35, -- минимальный интервал между ComputeAsync
+		repathDistance = 6, -- цель сместилась -> пересчёт
+		pathLifetime = 6, -- через сколько секунд путь устаревает
+		waypointReached = 2.2, -- порог "дошёл до вейпоинта"
+		arriveDistance = 3, -- порог "дошёл до цели"
+		directPathRange = 60, -- в этом радиусе при прямой видимости идём без навмеша
+		directPathSkin = 0.9, -- радиус shapecast для проверки прямой
+		smoothing = true, -- string-pulling вейпоинтов
+		autoStepUp = true, -- прыжок на ступеньки/бордюры
+		autoJumpLedges = true,
+		stuckTimeout = 1.0, -- сколько секунд "тупим" до реакции
+		stuckDistance = 1.1, -- минимальный прогресс за stuckTimeout
+		recoveries = true,
+		debug = false,
+	},
+
+	-- мозг / поведение (brain)
+	brain = {
+		mode = "idle", -- по умолчанию ждём приказ: "idle" | "path" | "engage" | "auto" | ...
+		aggression = 0.6, -- 0..1
+		preferredRange = 9, -- дистанция, которую держим в бою
+		engageRange = 55, -- ближе этого — можно драться
+		fleeHpThreshold = 0.32, -- ниже этого HP думаем об отступлении
+		criticalHpThreshold = 0.15,
+		recoverHpThreshold = 0.55, -- вышли из flee только после восстановления HP
+		fleeRadii = { 18, 30, 46 },
+		fleeRefresh = 0.8,
+		roamRadius = 45,
+		roamWait = { 0.4, 2.2 }, -- паузы между точками патруля
+		stalkRange = 26,
+		guardRadius = 40,
+		anchor = nil, -- Vector3 — точка "дома" (по умолчанию спавн)
+		hysteresis = 0.08, -- насколько новое состояние должно быть лучше текущего
+		minDwell = 0.55, -- минимум секунд в состоянии
+		reactionTime = 0.22, -- "человеческая" задержка реакции на новую цель
+		strafeInterval = 0.9,
+		jitter = 0.25, -- микродрожание прицела/движения
+		jumpiness = 0.15, -- вероятность случайного прыжка в бою
+	},
+
+	-- уклонения (необязательно)
+	dodge = {
+		enabled = false, -- включить скан летящих объектов
+		radius = 10, -- радиус обнаружения
+		minSpeed = 45, -- минимальная скорость объекта
+		cooldown = 1.4,
+		scanInterval = 0.15,
+	},
+
+	-- адаптер игры
+	adapter = "auto", -- "auto" | "generic" | "jjk"
+	-- Имена деревьев карты для лучей/LOS (как в оригинальном контроллере игры)
+	mapInclude = { "Map", "Domains", "Spawns", "Terrain" },
+	-- Каталог ригов-персонажей (если в игре они не в Players)
+	characterFolder = "Characters",
+
+	-- боевой слой (game/): блок, дэш, скиллы, м1
+	combat = {
+		enabled = true, -- вообще трогать скиллы и удары
+		autoSkills = true, -- использовать всё, что готово (иначе только skillOrder)
+		skillOrder = {}, -- {"Lapse Blue", "Reversal Red"} — приоритет
+		skillRange = 20,
+		skillInterval = 0.6, -- пауза между скиллами
+		skillCooldown = 0.18, -- общий лок на вызов
+		skillLock = 0.5, -- не спамить тот же скилл
+		meleeRange = 7,
+		m1Interval = 0.32,
+		m2Interval = 1.6, -- как часто пробуем тяжёлый удар
+		block = true,
+		blockRange = 12,
+		blockHold = 0.45, -- сколько держим блок
+		blockCooldown = 0.6,
+		faceDot = 0.35, -- цель должна смотреть в нашу сторону
+		dodge = true,
+		dodgeRange = 22,
+		dodgeHp = 0.45,
+		dodgeCooldown = 1.1,
+		dashCooldown = 0.35,
+		chaseCooldown = 1.6,
+		breakBlock = true,
+		breakBlockRange = 16,
+		holdRange = 14,
+		leaveDomains = true, -- выходить из купола
+		holdTime = 2.2, -- сколько держим скилл с tip hold
+		lockTime = 25, -- сколько секунд держим выбранного игрока
+		followRange = 120, -- дальше этого цель просто догоняем
+		stopSprintNear = 9, -- в упор не спринтуем, иначе удары мимо
+	},
+
+	-- визуализация
+	visual = {
+		enabled = true,
+		path = true,
+		trail = true,
+		aura = true,
+		focus = true,
+		destination = true,
+		maxSegments = 14,
+		width = 0.45,
+		textureLength = 1.3,
+		textureSpeed = 1.5,
+		trailSamples = 10,
+		pillarHeight = 3.5,
+		texture = "rbxassetid://10822615828",
+		stripeTexture = "rbxassetid://7216855489",
+		dotTexture = "rbxassetid://241876428",
+	},
+
+	-- отладка / телеметрия
+	debug = {
+		path = false, -- рисовать вейпоинты
+		state = false, -- подпись состояния над головой
+		debugHz = 10,
+	},
+	telemetry = true,
+}
+
+-- Глубокое слияние: массивы и не-табличные значения заменяются целиком
+local function isDictionary(t)
+	if type(t) ~= "table" then
+		return false
+	end
+	for k in pairs(t) do
+		if type(k) ~= "string" then
+			return false
+		end
+	end
+	return true
+end
+
+function Config.merge(base, override)
+	local result = {}
+	for k, v in pairs(base) do
+		result[k] = v
+	end
+	if type(override) ~= "table" then
+		return result
+	end
+	for k, v in pairs(override) do
+		if isDictionary(v) and isDictionary(result[k]) then
+			result[k] = Config.merge(result[k], v)
+		else
+			result[k] = v
+		end
+	end
+	return result
+end
+
+-- Приведение/валидация критичных значений
+function Config.validate(cfg)
+	cfg.brainHz = math.clamp(cfg.brainHz or 15, 1, 60)
+	cfg.navHz = math.clamp(cfg.navHz or 60, 10, 240)
+	cfg.brain.aggression = math.clamp(cfg.brain.aggression or 0.6, 0, 1)
+	cfg.brain.fleeHpThreshold = math.clamp(cfg.brain.fleeHpThreshold or 0.32, 0.01, 0.99)
+	cfg.brain.criticalHpThreshold = math.clamp(cfg.brain.criticalHpThreshold, 0.01, cfg.brain.fleeHpThreshold)
+	cfg.brain.recoverHpThreshold = math.max(cfg.brain.recoverHpThreshold, cfg.brain.fleeHpThreshold)
+	cfg.brain.preferredRange = math.max(cfg.brain.preferredRange or 9, 3)
+	cfg.nav.waypointReached = math.max(cfg.nav.waypointReached or 2.2, 0.8)
+	cfg.nav.stuckTimeout = math.max(cfg.nav.stuckTimeout or 1, 0.25)
+	return cfg
+end
+
+function Config.new(userConfig)
+	return Config.validate(Config.merge(Config.DEFAULTS, userConfig or {}))
+end
+
+return Config
